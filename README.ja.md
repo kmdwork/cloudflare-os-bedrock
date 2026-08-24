@@ -1,0 +1,103 @@
+[English](README.md) | 日本語
+
+# Cloudflare OS Bedrock対応版
+
+[Cloudflare OS](https://github.com/cloudflare/cloudflare-os) に、Cloudflare AI Gateway経由のAmazon Bedrock対応を追加した派生版です。
+
+通常の導入・デプロイには、デプロイ設定を管理する companion repository の `cloudflare-os-bedrock-starter` を使用してください。このリポジトリはstarterからGit submoduleとして参照されるOS本体です。
+
+> [!WARNING]
+> AWSアクセスキーやCloudflare APIトークンを、ソースコード、`wrangler.jsonc`、Git履歴へ保存しないでください。AWS認証情報はCloudflare AI Gatewayに保存し、Workerには `CF_AI_GATEWAY_API_TOKEN` のみをWrangler secretとして設定します。
+
+## 主な変更点
+
+この派生版では、公式Cloudflare OSに対して以下を追加しています。
+
+- AI provider `aws-bedrock`
+- Cloudflare AI Gateway Unified API経由のBedrock推論
+- Bedrockモデルを選択するUI
+- Bedrockだけを有効にした環境でのquick model fallback
+- AI Gatewayがない状態でBedrockを直接使用しないための検証
+- Bedrockのモデル解決、ツール呼び出し、添付ファイル制限に関するテスト
+
+Access、observabilityなど、Bedrock対応に直接関係しない独自変更は含めていません。
+
+## 処理経路
+
+Bedrockへのリクエストは次の経路で送信されます。
+
+```text
+Cloudflare OS
+  └─ cf-aig-authorization
+      └─ Cloudflare AI Gateway Unified API
+          └─ AI Gatewayに保存されたAWS認証情報で署名
+              └─ Amazon Bedrock
+```
+
+使用するエンドポイントは次の形式です。
+
+```text
+https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/completions
+```
+
+モデルIDはAI Gatewayのprovider prefixを含む `aws-bedrock/...` 形式で送信します。現在、組み込み候補として次のモデルを登録しています。
+
+```text
+aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0
+```
+
+この実装ではBedrockの画像・PDF添付を有効にしていません。選択したinference profileについてUnified API経由の挙動を確認するまでは、テキスト添付のみを許可します。
+
+## 開発
+
+必要環境:
+
+- Node.js 24
+- pnpm 11
+
+依存関係をインストールします。
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+ローカル環境を起動する場合:
+
+```sh
+pnpm run-local
+```
+
+### 検証
+
+Bedrock関連の対象テスト:
+
+```sh
+pnpm --dir packages/workshop-backend exec vitest run \
+  __tests__/ai-gateway.test.ts \
+  __tests__/ai-models.test.ts \
+  __tests__/chat-attachment-validation.test.ts
+```
+
+型チェック、lint、build:
+
+```sh
+pnpm types:check
+pnpm lint:check
+pnpm build
+```
+
+## デプロイ
+
+このリポジトリ単体ではなく、`cloudflare-os-bedrock-starter` をcloneしてデプロイしてください。starterは、このリポジトリの検証済みコミットをsubmoduleとして固定します。
+
+設定項目とBedrockのセットアップ方法は、starterのREADMEおよび `docs/customization.md` を参照してください。
+
+## upstreamとの関係
+
+- Upstream: [cloudflare/cloudflare-os](https://github.com/cloudflare/cloudflare-os)
+- 基準コミット: `bf7f762d7fa73553284d731ab6a978d3ea17be24`
+- ライセンス: [Apache License 2.0](LICENSE)
+
+upstreamを更新する場合は、新しい公式コミットとの差分を確認し、Bedrock変更を再適用して全テストを実行します。その後、OS側を先にpushし、starter側でsubmoduleの参照コミットを更新します。
+
+Cloudflare OS本来の機能、アーキテクチャ、セキュリティモデルについては、[公式README](https://github.com/cloudflare/cloudflare-os#readme)を参照してください。

@@ -1,73 +1,75 @@
-# Cloudflare OS Bedrock対応版
+[English](README.md) | [日本語](README.ja.md)
 
-[Cloudflare OS](https://github.com/cloudflare/cloudflare-os) に、Cloudflare AI Gateway経由のAmazon Bedrock対応を追加した派生版です。
+# Cloudflare OS with Amazon Bedrock
 
-通常の導入・デプロイには、デプロイ設定を管理する companion repository の `cloudflare-os-bedrock-starter` を使用してください。このリポジトリはstarterからGit submoduleとして参照されるOS本体です。
+This repository is a derivative of [Cloudflare OS](https://github.com/cloudflare/cloudflare-os) that adds Amazon Bedrock support through Cloudflare AI Gateway.
+
+For installation and deployment, use the companion `cloudflare-os-bedrock-starter` repository. This repository contains the OS implementation and is referenced by the starter as a Git submodule.
 
 > [!WARNING]
-> AWSアクセスキーやCloudflare APIトークンを、ソースコード、`wrangler.jsonc`、Git履歴へ保存しないでください。AWS認証情報はCloudflare AI Gatewayに保存し、Workerには `CF_AI_GATEWAY_API_TOKEN` のみをWrangler secretとして設定します。
+> Never store AWS access keys or Cloudflare API tokens in source code, `wrangler.jsonc`, or Git history. Store AWS credentials in Cloudflare AI Gateway and configure only `CF_AI_GATEWAY_API_TOKEN` as a Wrangler secret for the Worker.
 
-## 主な変更点
+## Changes from upstream
 
-この派生版では、公式Cloudflare OSに対して以下を追加しています。
+This derivative adds the following features to upstream Cloudflare OS:
 
-- AI provider `aws-bedrock`
-- Cloudflare AI Gateway Unified API経由のBedrock推論
-- Bedrockモデルを選択するUI
-- Bedrockだけを有効にした環境でのquick model fallback
-- AI Gatewayがない状態でBedrockを直接使用しないための検証
-- Bedrockのモデル解決、ツール呼び出し、添付ファイル制限に関するテスト
+- The `aws-bedrock` AI provider
+- Bedrock inference through the Cloudflare AI Gateway Unified API
+- Bedrock model selection in the UI
+- A quick-model fallback for Bedrock-only deployments
+- Validation that prevents direct Bedrock use without AI Gateway
+- Tests for model resolution, tool calls, and attachment restrictions
 
-Access、observabilityなど、Bedrock対応に直接関係しない独自変更は含めていません。
+It does not include unrelated custom changes to Access, observability, or other upstream behavior.
 
-## 処理経路
+## Request flow
 
-Bedrockへのリクエストは次の経路で送信されます。
+Bedrock requests follow this path:
 
 ```text
 Cloudflare OS
   └─ cf-aig-authorization
       └─ Cloudflare AI Gateway Unified API
-          └─ AI Gatewayに保存されたAWS認証情報で署名
+          └─ Request signed with AWS credentials stored in AI Gateway
               └─ Amazon Bedrock
 ```
 
-使用するエンドポイントは次の形式です。
+The Unified API endpoint uses this format:
 
 ```text
 https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/completions
 ```
 
-モデルIDはAI Gatewayのprovider prefixを含む `aws-bedrock/...` 形式で送信します。現在、組み込み候補として次のモデルを登録しています。
+Model IDs include the AI Gateway provider prefix in the `aws-bedrock/...` format. The currently bundled suggested model is:
 
 ```text
 aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0
 ```
 
-この実装ではBedrockの画像・PDF添付を有効にしていません。選択したinference profileについてUnified API経由の挙動を確認するまでは、テキスト添付のみを許可します。
+Image and PDF attachments are not enabled for Bedrock in this implementation. Only text attachments are accepted until multimodal behavior is verified end to end for the selected inference profile through the Unified API.
 
-## 開発
+## Development
 
-必要環境:
+Requirements:
 
 - Node.js 24
 - pnpm 11
 
-依存関係をインストールします。
+Install dependencies:
 
 ```sh
 pnpm install --frozen-lockfile
 ```
 
-ローカル環境を起動する場合:
+Start the local environment:
 
 ```sh
 pnpm run-local
 ```
 
-### 検証
+### Validation
 
-Bedrock関連の対象テスト:
+Run the Bedrock-specific tests:
 
 ```sh
 pnpm --dir packages/workshop-backend exec vitest run \
@@ -76,7 +78,7 @@ pnpm --dir packages/workshop-backend exec vitest run \
   __tests__/chat-attachment-validation.test.ts
 ```
 
-型チェック、lint、build:
+Run type checks, lint, and the complete build:
 
 ```sh
 pnpm types:check
@@ -84,18 +86,18 @@ pnpm lint:check
 pnpm build
 ```
 
-## デプロイ
+## Deployment
 
-このリポジトリ単体ではなく、`cloudflare-os-bedrock-starter` をcloneしてデプロイしてください。starterは、このリポジトリの検証済みコミットをsubmoduleとして固定します。
+Deploy through the companion `cloudflare-os-bedrock-starter` repository instead of deploying this repository directly. The starter pins a validated commit from this repository as a submodule.
 
-設定項目とBedrockのセットアップ方法は、starterのREADMEおよび `docs/customization.md` を参照してください。
+See the starter README and its `docs/customization.md` for deployment settings and Bedrock configuration.
 
-## upstreamとの関係
+## Upstream and license
 
 - Upstream: [cloudflare/cloudflare-os](https://github.com/cloudflare/cloudflare-os)
-- 基準コミット: `bf7f762d7fa73553284d731ab6a978d3ea17be24`
-- ライセンス: [Apache License 2.0](LICENSE)
+- Upstream base commit: `bf7f762d7fa73553284d731ab6a978d3ea17be24`
+- License: [Apache License 2.0](LICENSE)
 
-upstreamを更新する場合は、新しい公式コミットとの差分を確認し、Bedrock変更を再適用して全テストを実行します。その後、OS側を先にpushし、starter側でsubmoduleの参照コミットを更新します。
+When updating from upstream, review the new upstream changes, reapply the Bedrock-specific changes, and run the complete test suite. Push the OS repository first, then update the submodule commit in the starter repository.
 
-Cloudflare OS本来の機能、アーキテクチャ、セキュリティモデルについては、[公式README](https://github.com/cloudflare/cloudflare-os#readme)を参照してください。
+For the original Cloudflare OS features, architecture, and security model, see the [upstream README](https://github.com/cloudflare/cloudflare-os#readme).
