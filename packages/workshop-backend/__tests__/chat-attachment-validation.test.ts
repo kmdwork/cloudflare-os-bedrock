@@ -31,6 +31,12 @@ describe("assertChatAttachmentSupportedByProvider", () => {
       .toThrow("Unsupported file type");
     expect(() => assertChatAttachmentSupportedByProvider("cloudflare", "application/pdf", 1))
       .toThrow("Unsupported file type");
+    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "text/plain", 1))
+      .not.toThrow();
+    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "image/png", 1))
+      .toThrow("Unsupported file type");
+    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "application/pdf", 1))
+      .toThrow("Unsupported file type");
     expect(() => assertChatAttachmentSupportedByProvider("ollama", "application/zip", 1))
       .toThrow("Unsupported file type");
   });

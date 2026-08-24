@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AiGatewayConfig,
   AiGatewayLogRetryableError,
   getAiGatewayLogCost,
 } from "../src/ai-gateway.js";
@@ -112,5 +113,21 @@ describe("getAiGatewayLogCost", () => {
         .rejects.toBeInstanceOf(AiGatewayLogRetryableError);
     await expect(getAiGatewayLogCost(env(), route, "log-id"))
         .rejects.toBeInstanceOf(AiGatewayLogRetryableError);
+  });
+});
+
+describe("AiGatewayConfig quick model", () => {
+  it("uses Bedrock for quick tasks in a Bedrock-only deployment", () => {
+    const config = new AiGatewayConfig(env({
+      CF_AI_GATEWAY_ACCOUNT_ID: "gateway-account-id",
+      CF_AI_GATEWAY_API_TOKEN: "gateway-token",
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }));
+
+    expect(config.getQuickModelConfig()).toEqual({
+      provider: "aws-bedrock",
+      model: "aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      apiToken: "",
+    });
   });
 });

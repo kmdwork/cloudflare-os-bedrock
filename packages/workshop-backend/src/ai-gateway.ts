@@ -80,12 +80,20 @@ export class AiGatewayConfig {
    * Get the AiModelConfig for the quick model (used for title generation).
    */
   getQuickModelConfig(): AiModelConfig | undefined {
-    // Always use Workers AI here.
-    return {
-      provider: "cloudflare",
-      model: QUICK_MODEL_ID,
-      apiToken: "",
-    };
+    // Prefer Workers AI when explicitly enabled. Bedrock-only deployments must not silently
+    // make an unconfigured Workers AI request for title generation, so fall back to the first
+    // suggested model from an enabled provider.
+    if (this.providers.has("cloudflare")) {
+      return { provider: "cloudflare", model: QUICK_MODEL_ID, apiToken: "" };
+    }
+    for (const [provider, models] of Object.entries(SUGGESTED_MODELS)) {
+      if (!this.providers.has(provider)) continue;
+      const model = Object.keys(models)[0];
+      if (model) {
+        return { provider: provider as AiModelConfig["provider"], model, apiToken: "" };
+      }
+    }
+    return undefined;
   }
 }
 

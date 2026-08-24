@@ -37,6 +37,9 @@ const ATTACHMENT_SUPPORT_BY_PROVIDER = {
   openai: isTextImageOrPdfMime,
   google: isTextImageOrPdfMime,
   cloudflare: isTextOrImageMime,
+  // Only text attachments are enabled until the selected Bedrock inference profile's
+  // multimodal behavior has been verified end-to-end through the Unified API.
+  "aws-bedrock": isTextLikeAttachmentMimeType,
   ollama: isTextOrImageMime,
 } satisfies Record<AiModelProvider, (mimeType: string) => boolean>;
 

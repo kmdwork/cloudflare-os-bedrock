@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { Type } from "@earendil-works/pi-ai";
 import type { AiChatAuthorInfo, AiModelConfig } from "@gadgets/workshop-shared/api";
 import { getModel, type ModelHandle } from "../src/ai-models.js";
 
@@ -29,6 +30,12 @@ const ANTHROPIC_CONFIG: AiModelConfig = {
 const WORKERS_AI_CONFIG: AiModelConfig = {
   provider: "cloudflare",
   model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  apiToken: "ignored-in-gateway-mode",
+};
+
+const BEDROCK_CONFIG: AiModelConfig = {
+  provider: "aws-bedrock",
+  model: "aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
   apiToken: "ignored-in-gateway-mode",
 };
 
@@ -100,6 +107,71 @@ describe("getModel AI Gateway routing", () => {
       gadgetId: "gadget-123",
       chatId: 7,
     });
+  }, 15000);
+
+  it("routes Bedrock through the gateway Unified API", async () => {
+    const handle = getModel(env({
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }), BEDROCK_CONFIG, INITIATOR, {
+      metadata: { source: "chat", gadgetId: "gadget-bedrock", chatId: 10 },
+    });
+
+    expect(handle.model.api).toBe("openai-completions");
+    expect(handle.model.provider).toBe("cloudflare-ai-gateway");
+    expect(handle.model.id).toBe(BEDROCK_CONFIG.model);
+    expect(handle.model.baseUrl).toBe(
+        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/compat");
+    expect(handle.model.contextWindow).toBe(200000);
+    expect(handle.model.maxTokens).toBe(64000);
+
+    const request = await captureRequest(handle);
+    expect(request.url).toBe(
+        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/compat/" +
+        "chat/completions");
+    expect(request.headers.get("cf-aig-authorization")).toBe("Bearer gateway-token");
+    expect(request.headers.get("authorization")).toBeNull();
+    expect(request.headers.get("x-api-key")).toBeNull();
+
+    const body = JSON.parse(request.body);
+    expect(body.model).toBe(BEDROCK_CONFIG.model);
+    expect(body.stream).toBe(true);
+    expect(JSON.parse(request.headers.get("cf-aig-metadata")!)).toEqual({
+      user: "user-123",
+      source: "chat",
+      gadgetId: "gadget-bedrock",
+      chatId: 10,
+    });
+  }, 15000);
+
+  it("serializes agent tools for Bedrock as OpenAI-compatible functions", async () => {
+    const handle = getModel(env({
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }), BEDROCK_CONFIG, INITIATOR);
+
+    const stream = handle.stream(handle.model, {
+      messages: [{ role: "user", content: "Find customer 42", timestamp: 0 }],
+      tools: [{
+        name: "find_customer",
+        description: "Find a customer by ID",
+        parameters: Type.Object({ customerId: Type.String() }),
+      }],
+    }, { fetch: fetchStub, maxRetries: 0 });
+    const message = await stream.result();
+    expect(message.stopReason).toBe("error");
+
+    const body = JSON.parse(capturedRequests[0].body);
+    expect(body.tools).toEqual([{
+      type: "function",
+      function: {
+        name: "find_customer",
+        description: "Find a customer by ID",
+        parameters: {
+          type: "object",
+          properties: { customerId: { type: "string" } },
+          required: ["customerId"],
+        },
+      },
+    }]);
   }, 15000);
 
   it("routes Google through the gateway's google-ai-studio passthrough", () => {
@@ -264,6 +336,12 @@ describe("getModel AI Gateway routing", () => {
 describe("getModel direct routing (no gateway)", () => {
   beforeEach(() => {
     capturedRequests.length = 0;
+  });
+
+  it("rejects Bedrock without Cloudflare AI Gateway", () => {
+    expect(() => getModel(
+        env({ CF_AI_GATEWAY: undefined }), BEDROCK_CONFIG, INITIATOR))
+      .toThrow("Amazon Bedrock models require Cloudflare AI Gateway.");
   });
 
   it("uses the provider defaults and the config's own credentials", async () => {

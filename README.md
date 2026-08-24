@@ -1,5 +1,13 @@
 # Cloudflare OS: An AI productivity environment
 
+> [!NOTE]
+> This is an Apache-2.0-licensed derivative of
+> [Cloudflare OS](https://github.com/cloudflare/cloudflare-os), based on upstream commit
+> `bf7f762d7fa73553284d731ab6a978d3ea17be24`. It adds Amazon Bedrock support through
+> Cloudflare AI Gateway's Unified API. AWS credentials remain in AI Gateway and are never stored
+> in this repository or passed directly to the Workshop Worker. For the supported deployment
+> workflow, use the companion `cloudflare-os-bedrock-starter` repository.
+
 Cloudflare OS is an "operating system" for AI productivity originally developed for use inside Cloudflare. A large portion of Cloudflare's workforce -- from engineering to sales and everything in between -- uses Cloudflare OS every day to help them do their jobs.
 
 ![A Q3 planning workspace in Cloudflare OS, with an AI-generated slide deck](docs/images/q3-planning-workspace.png)

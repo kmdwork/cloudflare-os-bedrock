@@ -9,6 +9,7 @@ import { stream as googleGenerativeAiStream } from "@earendil-works/pi-ai/api/go
 import { stream as openaiCompletionsStream } from "@earendil-works/pi-ai/api/openai-completions";
 import { stream as openaiResponsesStream } from "@earendil-works/pi-ai/api/openai-responses";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
+import { AMAZON_BEDROCK_MODELS } from "@earendil-works/pi-ai/providers/amazon-bedrock.models";
 import { CLOUDFLARE_WORKERS_AI_MODELS } from "@earendil-works/pi-ai/providers/cloudflare-workers-ai.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
@@ -123,6 +124,10 @@ function catalogModel(provider: AiModelConfig["provider"], modelId: string): Mod
     case "openai": return (OPENAI_MODELS as Record<string, Model<Api>>)[modelId];
     case "google": return (GOOGLE_MODELS as Record<string, Model<Api>>)[modelId];
     case "cloudflare": return (CLOUDFLARE_WORKERS_AI_MODELS as Record<string, Model<Api>>)[modelId];
+    case "aws-bedrock": {
+      const bedrockModelId = modelId.replace(/^aws-bedrock\//, "");
+      return (AMAZON_BEDROCK_MODELS as Record<string, Model<Api>>)[bedrockModelId];
+    }
     case "ollama": return undefined;
     default: return undefined;
   }
@@ -158,9 +163,10 @@ function workersAiCompat(catalog: Model<Api> | undefined): OpenAICompletionsComp
 // (the platform's or a user's). `gatewayUrl` is a gateway root
 // (https://gateway.ai.cloudflare.com/v1/{accountId}/{gateway}); each provider's native API is
 // exposed under a per-provider path on it. AI Gateway also offers a unified OpenAI-compat
-// translation layer (/compat), which we deliberately never use: we already speak every
-// provider's native API, and the translation drops provider features pi relies on (extended
-// thinking, Anthropic cache_control prompt caching, the OpenAI Responses API). Billing --
+// translation layer (/compat), which we avoid for providers whose native APIs we can speak:
+// the translation drops provider features pi relies on (extended thinking, Anthropic
+// cache_control prompt caching, the OpenAI Responses API). Bedrock is the deliberate exception:
+// AI Gateway exposes its stored AWS credentials to applications through the Unified API. Billing --
 // including unified billing on a user's own gateway -- is orthogonal to which API a request
 // speaks. Returns undefined for providers AI Gateway cannot serve (ollama).
 function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Api> | undefined {
@@ -230,6 +236,21 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
         cost: catalog?.cost ?? ZERO_COST,
         ...window,
         compat: workersAiCompat(catalog),
+      };
+    case "aws-bedrock":
+      // AI Gateway's Bedrock BYOK integration is exposed through the Unified OpenAI-compatible
+      // endpoint, not a provider-native passthrough. pi recognizes the Cloudflare gateway and
+      // automatically uses max_tokens while disabling unsupported strict/developer features.
+      return {
+        id: config.model,
+        name: catalog?.name ?? config.model,
+        api: "openai-completions",
+        provider: "cloudflare-ai-gateway",
+        baseUrl: `${gatewayUrl}/compat`,
+        reasoning: catalog?.reasoning ?? true,
+        input: catalog?.input ?? ["text"],
+        cost: catalog?.cost ?? ZERO_COST,
+        ...window,
       };
     default:
       return undefined;
@@ -587,6 +608,10 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
         apiKey: config.apiToken,
         sessionAffinity,
       });
+    case "aws-bedrock":
+      throw new Error(
+          "Amazon Bedrock models require Cloudflare AI Gateway. Enable aiGateway and store " +
+          "AWS credentials in the configured gateway.");
     default:
       config.provider satisfies never;
       throw new Error(`Unknown provider "${config.provider}".`);

@@ -21,6 +21,7 @@ const PROVIDER_LABELS: Record<AiModelProvider, string> = {
   openai: 'OpenAI',
   google: 'Google',
   cloudflare: 'Cloudflare Workers AI',
+  'aws-bedrock': 'Amazon Bedrock via AI Gateway',
   ollama: 'Ollama',
 }
 
@@ -30,8 +31,11 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
   openai: 'sk-...',
   google: 'AIza...',
   cloudflare: 'Cloudflare API token',
+  'aws-bedrock': 'Configured in Cloudflare AI Gateway',
   ollama: '(optional)',
 }
+
+const GATEWAY_ONLY_PROVIDERS = new Set<AiModelProvider>(['aws-bedrock'])
 
 // Example used in the custom-model placeholders for providers that have no suggested models
 // (currently Ollama, which serves whatever the user has pulled locally).
@@ -66,6 +70,7 @@ function buildOptions(gatewayMode: boolean, enabledProviders: Set<string> | null
   const providerOrder = Object.keys(SUGGESTED_MODELS) as AiModelProvider[]
 
   for (const provider of providerOrder) {
+    if (!gatewayMode && GATEWAY_ONLY_PROVIDERS.has(provider)) continue
     if (enabledProviders && !enabledProviders.has(provider)) continue
 
     // In gateway mode, suggested models are already built-in, so don't list them.

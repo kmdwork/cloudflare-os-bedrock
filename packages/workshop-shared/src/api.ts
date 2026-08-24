@@ -917,7 +917,13 @@ export type CloudflareAccountOption = {
 };
 
 // Supported AI providers.
-export type AiModelProvider = "openai" | "anthropic" | "google" | "cloudflare" | "ollama";
+export type AiModelProvider =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "cloudflare"
+  | "aws-bedrock"
+  | "ollama";
 
 // Information about the AI gateway configuration. Returned by `AuthenticatedApi.getAiConfig()`.
 export type AiGatewayInfo = {
@@ -982,6 +988,14 @@ export const SUGGESTED_MODELS: Record<
   },
   "google": {
     "gemini-3.6-flash": {name: "Gemini 3.6 Flash", contextWindow: 1048576},
+  },
+  "aws-bedrock": {
+    // AI Gateway's Unified API requires the provider prefix to remain part of the model ID.
+    "aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+      name: "Claude Sonnet 4.5 (Amazon Bedrock, JP)",
+      contextWindow: 200000,
+      outputLimit: 64000,
+    },
   },
   "ollama": {
   },
