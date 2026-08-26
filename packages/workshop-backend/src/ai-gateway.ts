@@ -69,6 +69,7 @@ export class AiGatewayConfig {
             // reads the real values from env. We set them to empty strings here to satisfy
             // the type.
             apiToken: "",
+            ...(models[modelId].input ? {input: models[modelId].input} : {}),
           },
         };
       }

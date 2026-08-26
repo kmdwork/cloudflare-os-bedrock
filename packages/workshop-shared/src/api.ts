@@ -925,6 +925,10 @@ export type AiModelProvider =
   | "aws-bedrock"
   | "ollama";
 
+// Input modalities accepted by an individual AI model. Capabilities belong to the model rather
+// than its provider because providers may offer a mix of text-only and multimodal models.
+export type AiModelInput = "text" | "image";
+
 // Information about the AI gateway configuration. Returned by `AuthenticatedApi.getAiConfig()`.
 export type AiGatewayInfo = {
   enabled: true;
@@ -952,6 +956,10 @@ export type AiModelConfig = {
   // useful in order to use AI proxy products like Cloudflare's AI gateway, or even to use an
   // alternative provider that provides a compatible API.
   apiUrl?: string;
+
+  // Input modalities this specific model accepts. When omitted, the provider adapter's catalog
+  // metadata and conservative defaults determine the supported inputs.
+  input?: AiModelInput[];
 };
 
 // Workers AI adds the response cap to the prompt and rejects a request whose total exceeds the
@@ -963,7 +971,12 @@ export const WORKERS_AI_OUTPUT_LIMIT = 32768;
 // leaving the remainder as the prompt budget context compaction sizes against.
 export const SUGGESTED_MODELS: Record<
   AiModelProvider,
-  Record<string, {name: string, contextWindow: number, outputLimit?: number}>
+  Record<string, {
+    name: string,
+    contextWindow: number,
+    outputLimit?: number,
+    input?: AiModelInput[],
+  }>
 > = {
   "cloudflare": {
     "@cf/moonshotai/kimi-k2.7-code": {
@@ -995,6 +1008,7 @@ export const SUGGESTED_MODELS: Record<
       name: "Claude Sonnet 4.5 (Amazon Bedrock, JP)",
       contextWindow: 200000,
       outputLimit: 64000,
+      input: ["text", "image"],
     },
   },
   "ollama": {

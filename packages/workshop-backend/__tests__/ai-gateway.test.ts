@@ -117,6 +117,18 @@ describe("getAiGatewayLogCost", () => {
 });
 
 describe("AiGatewayConfig quick model", () => {
+  it("propagates the selected Bedrock model's image capability", () => {
+    const config = new AiGatewayConfig(env({
+      CF_AI_GATEWAY_ACCOUNT_ID: "gateway-account-id",
+      CF_AI_GATEWAY_API_TOKEN: "gateway-token",
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }));
+
+    expect(config.resolveModel(
+      "aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    )?.config.input).toEqual(["text", "image"]);
+  });
+
   it("uses Bedrock for quick tasks in a Bedrock-only deployment", () => {
     const config = new AiGatewayConfig(env({
       CF_AI_GATEWAY_ACCOUNT_ID: "gateway-account-id",

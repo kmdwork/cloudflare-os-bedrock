@@ -248,7 +248,7 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
         provider: "cloudflare-ai-gateway",
         baseUrl: `${gatewayUrl}/compat`,
         reasoning: catalog?.reasoning ?? true,
-        input: catalog?.input ?? ["text"],
+        input: config.input ?? catalog?.input ?? ["text"],
         cost: catalog?.cost ?? ZERO_COST,
         ...window,
       };

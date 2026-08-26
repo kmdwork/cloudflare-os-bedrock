@@ -1,48 +1,66 @@
 import { describe, expect, it } from "vitest";
+import type { AiModelConfig, AiModelProvider } from "@gadgets/workshop-shared/api";
 import {
-  assertChatAttachmentSupportedByProvider,
+  assertChatAttachmentSupportedByModel,
   isAllowedChatAttachmentImageMimeType,
   validateChatAttachmentUpload,
 } from "../src/chat-attachment-validation.js";
 
-describe("assertChatAttachmentSupportedByProvider", () => {
+function model(provider: AiModelProvider, input?: AiModelConfig["input"]): AiModelConfig {
+  return {provider, model: "test-model", apiToken: "", ...(input ? {input} : {})};
+}
+
+describe("assertChatAttachmentSupportedByModel", () => {
   it("allows text and supported images without a selected model", () => {
-    expect(() => assertChatAttachmentSupportedByProvider(undefined, "text/plain", 1)).not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider(undefined, "image/png", 1)).not.toThrow();
+    expect(() => assertChatAttachmentSupportedByModel(undefined, "text/plain", 1)).not.toThrow();
+    expect(() => assertChatAttachmentSupportedByModel(undefined, "image/png", 1)).not.toThrow();
   });
 
   it("rejects pdfs without a selected model", () => {
-    expect(() => assertChatAttachmentSupportedByProvider(undefined, "application/pdf", 1))
+    expect(() => assertChatAttachmentSupportedByModel(undefined, "application/pdf", 1))
       .toThrow("Unsupported file type");
   });
 
-  it("applies provider raw-file policy", () => {
+  it("applies provider and model raw-file policy", () => {
     // Text + images are universal; PDFs are additionally bridged to providers whose APIs take
     // documents (see chat-attachment-pdf.ts), which Workers AI and Ollama do not.
-    expect(() => assertChatAttachmentSupportedByProvider("anthropic", "text/plain", 1)).not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("anthropic", "application/pdf", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("anthropic"), "text/plain", 1))
       .not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("openai", "image/jpeg", 1)).not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("openai", "application/pdf", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("anthropic"), "application/pdf", 1))
       .not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("google", "application/pdf", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("openai"), "image/jpeg", 1))
       .not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("google", "application/zip", 1))
-      .toThrow("Unsupported file type");
-    expect(() => assertChatAttachmentSupportedByProvider("cloudflare", "application/pdf", 1))
-      .toThrow("Unsupported file type");
-    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "text/plain", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("openai"), "application/pdf", 1))
       .not.toThrow();
-    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "image/png", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("google"), "application/pdf", 1))
+      .not.toThrow();
+    expect(() => assertChatAttachmentSupportedByModel(model("google"), "application/zip", 1))
       .toThrow("Unsupported file type");
-    expect(() => assertChatAttachmentSupportedByProvider("aws-bedrock", "application/pdf", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("cloudflare"), "application/pdf", 1))
       .toThrow("Unsupported file type");
-    expect(() => assertChatAttachmentSupportedByProvider("ollama", "application/zip", 1))
+    expect(() => assertChatAttachmentSupportedByModel(model("aws-bedrock", ["text"]), "text/plain", 1))
+      .not.toThrow();
+    expect(() => assertChatAttachmentSupportedByModel(model("aws-bedrock", ["text"]), "image/png", 1))
+      .toThrow("Unsupported file type");
+    expect(() => assertChatAttachmentSupportedByModel(
+      model("aws-bedrock", ["text", "image"]), "application/pdf", 1,
+    ))
+      .toThrow("Unsupported file type");
+    expect(() => assertChatAttachmentSupportedByModel(model("ollama"), "application/zip", 1))
       .toThrow("Unsupported file type");
   });
 
+  it.each(["image/jpeg", "image/png", "image/webp"])(
+    "allows %s for an image-capable Bedrock model",
+    (mimeType) => {
+      expect(() => assertChatAttachmentSupportedByModel(
+        model("aws-bedrock", ["text", "image"]), mimeType, 1,
+      )).not.toThrow();
+    },
+  );
+
   it("enforces the per-file byte limit", () => {
-    expect(() => assertChatAttachmentSupportedByProvider(undefined, "text/plain", 1024 * 1024 + 1))
+    expect(() => assertChatAttachmentSupportedByModel(undefined, "text/plain", 1024 * 1024 + 1))
       .toThrow("Chat attachment is too large.");
   });
 });
@@ -67,7 +85,7 @@ describe("validateChatAttachmentUpload", () => {
 
     // Normalization happens before the support check, so the rejection is for the normalized
     // type (octet-stream, which no provider accepts), left visible on the mutated upload.
-    expect(() => validateChatAttachmentUpload(attachment, "google"))
+    expect(() => validateChatAttachmentUpload(attachment, model("google")))
       .toThrow("Unsupported file type");
     expect(attachment.mimeType).toBe("application/octet-stream");
   });
@@ -108,13 +126,13 @@ describe("validateChatAttachmentUpload", () => {
       mimeType: "application/pdf",
       content: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]),
       name: "report.pdf",
-    }, "anthropic")).not.toThrow();
+    }, model("anthropic"))).not.toThrow();
 
     expect(() => validateChatAttachmentUpload({
       mimeType: "application/pdf",
       content: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]),
       name: "report.pdf",
-    }, "anthropic")).toThrow("Chat attachment content does not match its MIME type.");
+    }, model("anthropic"))).toThrow("Chat attachment content does not match its MIME type.");
   });
 
   it("rejects WebP headers with a mismatch at every checked byte", () => {

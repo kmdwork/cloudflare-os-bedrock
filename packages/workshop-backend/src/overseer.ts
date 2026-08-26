@@ -40,7 +40,7 @@ import { collectSlashCommands, invokeSlashCommand } from "./slash-commands";
 import { createWorkshopLogger, obsContext } from "./observability";
 import type { ChatGatewayRpcTarget, SubmitExternalMessageResult } from "@gadgets/workshop-shared/external-message-gateway";
 import {
-  assertChatAttachmentSupportedByProvider,
+  assertChatAttachmentSupportedByModel,
   isAllowedChatAttachmentImageMimeType,
   validateChatAttachmentUpload,
 } from "./chat-attachment-validation";
@@ -2713,7 +2713,7 @@ class OverseerImpl implements AgentHooks {
   // upload records before the message is stored in chat history.
   canonicalizeChatAttachmentRefs(
     attachments?: ChatAttachmentHandle[],
-    provider?: AiModelConfig["provider"],
+    model?: AiModelConfig,
   ): ChatAttachmentRef[] | undefined {
     if (!attachments || attachments.length === 0) return undefined;
     if (attachments.length > MAX_CHAT_ATTACHMENTS_PER_MESSAGE) {
@@ -2731,7 +2731,7 @@ class OverseerImpl implements AgentHooks {
       if (!content || content.state.type !== "staged") {
         throw new Error("Chat attachment not found.");
       }
-      assertChatAttachmentSupportedByProvider(provider, content.state.mimeType, content.data.byteLength);
+      assertChatAttachmentSupportedByModel(model, content.state.mimeType, content.data.byteLength);
       total += content.data.byteLength;
       result.push({
         id,
@@ -3428,7 +3428,7 @@ class OverseerImpl implements AgentHooks {
       throw new Error("Slash commands cannot include resources or attachments.");
     }
     let canonicalAttachments = this.canonicalizeChatAttachmentRefs(
-        attachments, userMeta.aiModel?.config.provider);
+        attachments, userMeta.aiModel?.config);
     let prepared = await this.#prepareChatMessage(
         initialMessage, (canonicalAttachments?.length ?? 0) > 0);
 
@@ -3506,7 +3506,7 @@ class OverseerImpl implements AgentHooks {
       throw new Error("Slash commands cannot include resources or attachments.");
     }
     let canonicalAttachments = this.canonicalizeChatAttachmentRefs(
-        attachments, userMeta.aiModel?.config.provider);
+        attachments, userMeta.aiModel?.config);
     this.assertChatNotActive(chatId);
     using _chatMessageReservation = this.reserveChatMessagePreparation(chatId);
     let prepared = await this.#prepareChatMessage(
@@ -7953,13 +7953,13 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     attachment: ChatAttachmentUpload,
     modelId: string | null,
   ): Promise<ChatAttachmentHandle> {
-    let provider: AiModelConfig["provider"] | undefined;
+    let model: AiModelConfig | undefined;
     if (modelId !== null) {
-      provider = (await this.clientUser.getChatContext(modelId)).aiModel?.config.provider;
+      model = (await this.clientUser.getChatContext(modelId)).aiModel?.config;
     }
     attachment = validateChatAttachmentUpload(
       attachment,
-      provider,
+      model,
     );
 
     this.impl.sweepStagedChatAttachments();

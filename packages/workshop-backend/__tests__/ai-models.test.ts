@@ -37,6 +37,7 @@ const BEDROCK_CONFIG: AiModelConfig = {
   provider: "aws-bedrock",
   model: "aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
   apiToken: "ignored-in-gateway-mode",
+  input: ["text", "image"],
 };
 
 function env(overrides: Partial<Cloudflare.Env> = {}): Cloudflare.Env {
@@ -123,6 +124,7 @@ describe("getModel AI Gateway routing", () => {
         "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/compat");
     expect(handle.model.contextWindow).toBe(200000);
     expect(handle.model.maxTokens).toBe(64000);
+    expect(handle.model.input).toEqual(["text", "image"]);
 
     const request = await captureRequest(handle);
     expect(request.url).toBe(
@@ -173,6 +175,52 @@ describe("getModel AI Gateway routing", () => {
       },
     }]);
   }, 15000);
+
+  it("serializes Bedrock images as OpenAI-compatible data URLs alongside text and tools", async () => {
+    const handle = getModel(env({
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }), BEDROCK_CONFIG, INITIATOR);
+
+    const stream = handle.stream(handle.model, {
+      messages: [{
+        role: "user",
+        content: [
+          {type: "text", text: "Read this label."},
+          {type: "image", data: "iVBORw0KGgo=", mimeType: "image/png"},
+        ],
+        timestamp: 0,
+      }],
+      tools: [{
+        name: "save_label",
+        description: "Save transcribed label text",
+        parameters: Type.Object({text: Type.String()}),
+      }],
+    }, {fetch: fetchStub, maxRetries: 0});
+    const message = await stream.result();
+    expect(message.stopReason).toBe("error");
+
+    const body = JSON.parse(capturedRequests[0].body) as {
+      messages: {content: {type: string; text?: string; image_url?: {url: string}}[]}[];
+      tools: unknown[];
+    };
+    expect(body.messages[0].content).toContainEqual({
+      type: "text",
+      text: "Read this label.",
+    });
+    expect(body.messages[0].content).toContainEqual({
+      type: "image_url",
+      image_url: {url: "data:image/png;base64,iVBORw0KGgo="},
+    });
+    expect(body.tools).toHaveLength(1);
+  }, 15000);
+
+  it("keeps a text-only Bedrock model descriptor text-only", () => {
+    const handle = getModel(env({
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }), {...BEDROCK_CONFIG, input: ["text"]}, INITIATOR);
+
+    expect(handle.model.input).toEqual(["text"]);
+  });
 
   it("routes Google through the gateway's google-ai-studio passthrough", () => {
     // The @google/genai SDK sends its API key as `x-goog-api-key`, which AI Gateway forwards to

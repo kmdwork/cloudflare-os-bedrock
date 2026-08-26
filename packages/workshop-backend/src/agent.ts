@@ -27,6 +27,37 @@ import {
 
 const logger = createWorkshopLogger("workshop.agent");
 
+/** Convert one stored chat attachment into content the currently selected model can accept. */
+export function chatAttachmentToModelContent(
+  attachment: {mimeType: string, name?: string},
+  data: Uint8Array,
+  model: Pick<ModelHandle["model"], "api" | "input">,
+): (TextContent | ImageContent)[] {
+  const filename = attachment.name ? ` (${attachment.name})` : "";
+  if (attachment.mimeType.startsWith("image/") && model.input.includes("image")) {
+    return [{type: "image", data: data.toBase64(), mimeType: attachment.mimeType}];
+  }
+  if (isTextLikeAttachmentMimeType(attachment.mimeType)) {
+    return [{
+      type: "text",
+      text: `\n\n[Attached text file${filename}]\n${new TextDecoder().decode(data)}`,
+    }];
+  }
+  if (attachment.mimeType === PDF_MIME_TYPE && modelApiSupportsPdfAttachments(model.api)) {
+    // pi has no file/document content part, so a PDF rides an ImageContent part; the model handle
+    // rewrites it into the provider's native document block just before the request goes out.
+    return [
+      {type: "text", text: `\n\n[Attached PDF file${filename}]`},
+      {type: "image", data: data.toBase64(), mimeType: attachment.mimeType},
+    ];
+  }
+  return [{
+    type: "text",
+    text: `\n\n[Attached file${filename} (${attachment.mimeType}) omitted — ` +
+        `this file type is not supported by the current model]`,
+  }];
+}
+
 // Additional per-chat-thread info needed by the AI agent but not by the client.
 export type AiChatAgentContext = {
   // Chat ID, corresponds to `chatMeta`.
@@ -1453,39 +1484,9 @@ export async function runAgent(
               if (content) parts.push({type: "text", text: content});
               let attachmentParts = await Promise.all(msg.attachments.map(
                   async (attachment): Promise<(TextContent | ImageContent)[]> => {
-                let filename = attachment.name ? ` (${attachment.name})` : "";
                 let data = await hooks.getChatAttachmentData(chatId, attachment.id);
-                if (attachment.mimeType.startsWith("image/")) {
-                  return [{
-                    type: "image",
-                    data: data.toBase64(),
-                    mimeType: attachment.mimeType,
-                  }];
-                } else if (isTextLikeAttachmentMimeType(attachment.mimeType)) {
-                  return [{
-                    type: "text",
-                    text: `\n\n[Attached text file${filename}]\n${new TextDecoder().decode(data)}`,
-                  }];
-                } else if (attachment.mimeType === PDF_MIME_TYPE &&
-                           modelApiSupportsPdfAttachments(handle.model.api)) {
-                  // pi has no file/document content part, so a PDF rides an ImageContent part;
-                  // the model handle rewrites it into the provider's native document block just
-                  // before the request goes out (see chat-attachment-pdf.ts). The text part
-                  // carries the filename, which the disguised part cannot.
-                  return [
-                    {type: "text", text: `\n\n[Attached PDF file${filename}]`},
-                    {type: "image", data: data.toBase64(), mimeType: attachment.mimeType},
-                  ];
-                } else {
-                  // Attachment types the current model can't take -- a PDF after the chat moved
-                  // to a Workers AI/Ollama model, or types some providers accepted before the pi
-                  // migration -- degrade to a text marker rather than failing the whole replay.
-                  return [{
-                    type: "text",
-                    text: `\n\n[Attached file${filename} (${attachment.mimeType}) omitted — ` +
-                        `this file type is not supported by the current model]`,
-                  }];
-                }
+                // Unsupported attachments degrade to a text marker rather than failing replay.
+                return chatAttachmentToModelContent(attachment, data, handle.model);
               }));
               parts.push(...attachmentParts.flat());
               modelMessage = { role: "user", content: parts, timestamp: msgTimestamp };

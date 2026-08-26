@@ -16,6 +16,7 @@
 - AI provider `aws-bedrock`
 - Cloudflare AI Gateway Unified API経由のBedrock推論
 - Bedrockモデルを選択するUI
+- 画像対応BedrockモデルへのJPEG・PNG・WebP入力
 - Bedrockだけを有効にした環境でのquick model fallback
 - AI Gatewayがない状態でBedrockを直接使用しないための検証
 - Bedrockのモデル解決、ツール呼び出し、添付ファイル制限に関するテスト
@@ -46,7 +47,9 @@ https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/compl
 aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0
 ```
 
-この実装ではBedrockの画像・PDF添付を有効にしていません。選択したinference profileについてUnified API経由の挙動を確認するまでは、テキスト添付のみを許可します。
+組み込みのClaude Sonnet 4.5には `input: ["text", "image"]` を定義しています。画像はOpenAI互換の `image_url` data URLとしてUnified API経由で送信します。画像対応はモデル単位です。`input` に `image` がないBedrockモデルは新しい画像を拒否し、既存会話に含まれる画像も、そのモデルへの再送時には省略テキストへ安全に変換します。
+
+対応画像形式はJPEG・PNG・WebPです。ブラウザ側で長辺を最大1568pxに縮小し、サーバー側で1ファイル1 MiB、1メッセージ最大5ファイル、合計5 MiBに制限します。BedrockへのPDF添付は引き続き非対応です。
 
 ## 開発
 
@@ -75,7 +78,8 @@ Bedrock関連の対象テスト:
 pnpm --dir packages/workshop-backend exec vitest run \
   __tests__/ai-gateway.test.ts \
   __tests__/ai-models.test.ts \
-  __tests__/chat-attachment-validation.test.ts
+  __tests__/chat-attachment-validation.test.ts \
+  __tests__/agent-attachments.test.ts
 ```
 
 型チェック、lint、build:

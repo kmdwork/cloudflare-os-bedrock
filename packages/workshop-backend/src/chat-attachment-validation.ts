@@ -28,7 +28,8 @@ const isTextOrImageMime = (mimeType: string) =>
 const isTextImageOrPdfMime = (mimeType: string) =>
   isTextOrImageMime(mimeType) || mimeType === PDF_MIME_TYPE;
 
-// pi-ai encodes only text and image content parts, so text + images are universal. PDFs ride an
+// pi-ai encodes only text and image content parts, so text + images are universal for providers
+// whose selected model accepts images. PDFs ride an
 // image part and are bridged to a provider's native document input where one exists: Gemini takes
 // application/pdf inline data as-is, and Anthropic/OpenAI payloads are rewritten in flight (see
 // chat-attachment-pdf.ts). Workers AI and Ollama chat endpoints have no document input at all.
@@ -37,8 +38,7 @@ const ATTACHMENT_SUPPORT_BY_PROVIDER = {
   openai: isTextImageOrPdfMime,
   google: isTextImageOrPdfMime,
   cloudflare: isTextOrImageMime,
-  // Only text attachments are enabled until the selected Bedrock inference profile's
-  // multimodal behavior has been verified end-to-end through the Unified API.
+  // Bedrock image support is decided below from the selected model's declared capabilities.
   "aws-bedrock": isTextLikeAttachmentMimeType,
   ollama: isTextOrImageMime,
 } satisfies Record<AiModelProvider, (mimeType: string) => boolean>;
@@ -54,9 +54,9 @@ function sanitizeChatAttachmentName(name: string | undefined): string | undefine
   return result || undefined;
 }
 
-/** Reject an attachment type that the selected provider cannot accept. */
-export function assertChatAttachmentSupportedByProvider(
-  provider: AiModelProvider | undefined,
+/** Reject an attachment type that the selected model cannot accept. */
+export function assertChatAttachmentSupportedByModel(
+  model: AiModelConfig | undefined,
   mimeType: string,
   byteLength: number,
 ): void {
@@ -64,12 +64,17 @@ export function assertChatAttachmentSupportedByProvider(
     throw new Error("Chat attachment is too large.");
   }
 
-  if (!provider) {
+  if (!model) {
     if (isTextOrImageMime(mimeType)) return;
     throw new Error("Unsupported file type");
   }
 
-  if (ATTACHMENT_SUPPORT_BY_PROVIDER[provider](mimeType)) return;
+  if (model.provider === "aws-bedrock" && IMAGE_SIGNATURES.has(mimeType)) {
+    if (model.input?.includes("image")) return;
+    throw new Error("Unsupported file type");
+  }
+
+  if (ATTACHMENT_SUPPORT_BY_PROVIDER[model.provider](mimeType)) return;
 
   throw new Error("Unsupported file type");
 }
@@ -77,11 +82,11 @@ export function assertChatAttachmentSupportedByProvider(
 /** Normalize and validate attachment bytes before staging them in chat storage. */
 export function validateChatAttachmentUpload(
   attachment: ChatAttachmentUpload,
-  provider?: AiModelConfig["provider"],
+  model?: AiModelConfig,
 ): ChatAttachmentUpload {
   attachment.name = sanitizeChatAttachmentName(attachment.name);
   attachment.mimeType = sanitizeChatAttachmentMimeType(attachment.mimeType);
-  assertChatAttachmentSupportedByProvider(provider, attachment.mimeType, attachment.content.byteLength);
+  assertChatAttachmentSupportedByModel(model, attachment.mimeType, attachment.content.byteLength);
 
   let signature = CONTENT_SIGNATURES.get(attachment.mimeType);
   if (signature) {
