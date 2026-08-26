@@ -28,4 +28,31 @@ describe("chatAttachmentToModelContent", () => {
     }]);
     expect(content.some((part) => part.type === "image")).toBe(false);
   });
+
+  it.each(["image/heic", "image/avif", "image/jpg"])(
+    "omits a legacy image with unsupported MIME type %s",
+    (mimeType) => {
+      const content = chatAttachmentToModelContent({...attachment, mimeType}, data, {
+        api: "openai-completions",
+        input: ["text", "image"],
+      });
+
+      expect(content).toEqual([{
+        type: "text",
+        text: expect.stringContaining("omitted"),
+      }]);
+      expect(content.some((part) => part.type === "image")).toBe(false);
+    },
+  );
+
+  it("normalizes a supported legacy image MIME type before replay", () => {
+    expect(chatAttachmentToModelContent({...attachment, mimeType: "IMAGE/PNG; charset=binary"}, data, {
+      api: "openai-completions",
+      input: ["text", "image"],
+    })).toEqual([{
+      type: "image",
+      data: "iVBORw==",
+      mimeType: "image/png",
+    }]);
+  });
 });

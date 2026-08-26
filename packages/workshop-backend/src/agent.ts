@@ -1,5 +1,9 @@
 import { AiChatMessage, AiChatAuthorInfo, AiToolCall, AiChatMessageBody, AgentSpawnerConfig, AiChatStreamEvent, BlueprintOutput, WorkpieceId, type AiModelConfig, isTextLikeAttachmentMimeType, validateBindingName } from '@gadgets/workshop-shared/api';
 import { PDF_MIME_TYPE, modelApiSupportsPdfAttachments } from './chat-attachment-pdf';
+import {
+  isAllowedChatAttachmentImageMimeType,
+  sanitizeChatAttachmentMimeType,
+} from "./chat-attachment-validation";
 import { AgentCatalog, ObservationDescription } from '@gadgets/workshop-shared/gatekeeper';
 import { createWorkshopLogger } from "./observability";
 import * as Y from "yjs";
@@ -34,8 +38,13 @@ export function chatAttachmentToModelContent(
   model: Pick<ModelHandle["model"], "api" | "input">,
 ): (TextContent | ImageContent)[] {
   const filename = attachment.name ? ` (${attachment.name})` : "";
-  if (attachment.mimeType.startsWith("image/") && model.input.includes("image")) {
-    return [{type: "image", data: data.toBase64(), mimeType: attachment.mimeType}];
+  if (isAllowedChatAttachmentImageMimeType(attachment.mimeType) &&
+      model.input.includes("image")) {
+    return [{
+      type: "image",
+      data: data.toBase64(),
+      mimeType: sanitizeChatAttachmentMimeType(attachment.mimeType),
+    }];
   }
   if (isTextLikeAttachmentMimeType(attachment.mimeType)) {
     return [{

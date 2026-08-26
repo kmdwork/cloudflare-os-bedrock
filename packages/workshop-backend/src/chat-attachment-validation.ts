@@ -43,7 +43,7 @@ const ATTACHMENT_SUPPORT_BY_PROVIDER = {
   ollama: isTextOrImageMime,
 } satisfies Record<AiModelProvider, (mimeType: string) => boolean>;
 
-function sanitizeChatAttachmentMimeType(mimeType: string | undefined): string {
+export function sanitizeChatAttachmentMimeType(mimeType: string | undefined): string {
   if (!mimeType || /[\r\n]/.test(mimeType)) return "application/octet-stream";
   return mimeType.split(";", 1)[0].trim().toLowerCase() || "application/octet-stream";
 }
