@@ -14,7 +14,8 @@ For installation and deployment, use the companion `cloudflare-os-bedrock-starte
 This derivative adds the following features to upstream Cloudflare OS:
 
 - The `aws-bedrock` AI provider
-- Bedrock inference through the Cloudflare AI Gateway Unified API
+- Bedrock inference through the Cloudflare AI Gateway provider-native Converse API
+- Incremental text and tool-call output through Amazon Bedrock ConverseStream
 - Bedrock model selection in the UI
 - JPEG, PNG, and WebP image input for image-capable Bedrock models
 - A quick-model fallback for Bedrock-only deployments
@@ -30,15 +31,15 @@ Bedrock requests follow this path:
 ```text
 Cloudflare OS
   └─ cf-aig-authorization
-      └─ Cloudflare AI Gateway Unified API
+      └─ Cloudflare AI Gateway provider-native Bedrock route
           └─ Request signed with AWS credentials stored in AI Gateway
               └─ Amazon Bedrock
 ```
 
-The Unified API endpoint uses this format:
+The ConverseStream endpoint currently uses the Tokyo Bedrock Runtime route:
 
 ```text
-https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/completions
+https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/aws-bedrock/bedrock-runtime/ap-northeast-1/model/<MODEL_ID>/converse-stream
 ```
 
 Model IDs include the AI Gateway provider prefix in the `aws-bedrock/...` format. The currently bundled suggested model is:
@@ -47,7 +48,9 @@ Model IDs include the AI Gateway provider prefix in the `aws-bedrock/...` format
 aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0
 ```
 
-The bundled Claude Sonnet 4.5 model declares `input: ["text", "image"]`. Its images are sent as OpenAI-compatible `image_url` data URLs through the Unified API. Image support is model-specific: a Bedrock model without `image` in its `input` metadata rejects new images, and images in existing conversations are omitted when replayed to that model.
+The bundled Claude Sonnet 4.5 model declares `input: ["text", "image"]`. Images are sent as provider-native Converse image blocks containing base64-encoded bytes. Image support is model-specific: a Bedrock model without `image` in its `input` metadata rejects new images, and images in existing conversations are omitted when replayed to that model.
+
+Amazon Bedrock returns `application/vnd.amazon.eventstream`. The Worker validates and incrementally decodes AWS EventStream frames, then emits text and tool-call deltas without buffering the complete response. The non-streaming Converse adapter remains available as an implementation fallback, but partial stream failures are not retried automatically.
 
 Accepted image formats are JPEG, PNG, and WebP. The browser reduces the longest edge to at most 1568 pixels, and the server enforces 1 MiB per file, at most 5 files per message, and 5 MiB total. PDF attachments remain unsupported for Bedrock.
 
@@ -78,6 +81,9 @@ Run the Bedrock-specific tests:
 pnpm --dir packages/workshop-backend exec vitest run \
   __tests__/ai-gateway.test.ts \
   __tests__/ai-models.test.ts \
+  __tests__/aws-eventstream.test.ts \
+  __tests__/bedrock-converse.test.ts \
+  __tests__/bedrock-converse-stream.test.ts \
   __tests__/chat-attachment-validation.test.ts \
   __tests__/agent-attachments.test.ts
 ```

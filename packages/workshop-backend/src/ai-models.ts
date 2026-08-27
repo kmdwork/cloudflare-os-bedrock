@@ -20,6 +20,7 @@ import { AiChatAuthorInfo, AiModelConfig, SUGGESTED_MODELS, WORKERS_AI_OUTPUT_LI
   from "@gadgets/workshop-shared/api";
 import { AiGatewayConfig, getAiGatewayConfig, type AiGatewayLogRoute } from "./ai-gateway.js";
 import { completeText } from "./ai-invoke.js";
+import { streamBedrockConverse } from "./bedrock-converse.js";
 import { bridgePdfAttachments } from "./chat-attachment-pdf.js";
 
  // Routing to bill a user's own Cloudflare account for inference (BYOK path once the free tier is
@@ -112,6 +113,7 @@ const API_STREAMS: Record<string, StreamFunction<Api, SimpleStreamOptions>> = {
   "openai-responses": openaiResponsesStream as StreamFunction<Api, SimpleStreamOptions>,
   "openai-completions": openaiCompletionsStream as StreamFunction<Api, SimpleStreamOptions>,
   "google-generative-ai": googleGenerativeAiStream as StreamFunction<Api, SimpleStreamOptions>,
+  "bedrock-converse-stream": streamBedrockConverse as StreamFunction<Api, SimpleStreamOptions>,
 };
 
 const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -165,10 +167,10 @@ function workersAiCompat(catalog: Model<Api> | undefined): OpenAICompletionsComp
 // exposed under a per-provider path on it. AI Gateway also offers a unified OpenAI-compat
 // translation layer (/compat), which we avoid for providers whose native APIs we can speak:
 // the translation drops provider features pi relies on (extended thinking, Anthropic
-// cache_control prompt caching, the OpenAI Responses API). Bedrock is the deliberate exception:
-// AI Gateway exposes its stored AWS credentials to applications through the Unified API. Billing --
-// including unified billing on a user's own gateway -- is orthogonal to which API a request
-// speaks. Returns undefined for providers AI Gateway cannot serve (ollama).
+// cache_control prompt caching, the OpenAI Responses API). Bedrock uses its provider-native
+// Converse endpoint so inline image bytes do not pass through the Unified API's data-URL
+// translation. Billing -- including unified billing on a user's own gateway -- is orthogonal to
+// which API a request speaks. Returns undefined for providers AI Gateway cannot serve (ollama).
 function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Api> | undefined {
   const catalog = catalogModel(config.provider, config.model);
   const window = modelTokenWindow(config, catalog);
@@ -238,15 +240,14 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
         compat: workersAiCompat(catalog),
       };
     case "aws-bedrock":
-      // AI Gateway's Bedrock BYOK integration is exposed through the Unified OpenAI-compatible
-      // endpoint, not a provider-native passthrough. pi recognizes the Cloudflare gateway and
-      // automatically uses max_tokens while disabling unsupported strict/developer features.
       return {
         id: config.model,
         name: catalog?.name ?? config.model,
-        api: "openai-completions",
-        provider: "cloudflare-ai-gateway",
-        baseUrl: `${gatewayUrl}/compat`,
+        api: "bedrock-converse-stream",
+        provider: catalog?.provider ?? "amazon-bedrock",
+        // The current model is a JP inference profile invoked from Tokyo. Keep this deployment
+        // detail at the routing boundary until the public multi-model configuration adds region.
+        baseUrl: `${gatewayUrl}/aws-bedrock/bedrock-runtime/ap-northeast-1`,
         reasoning: catalog?.reasoning ?? true,
         input: config.input ?? catalog?.input ?? ["text"],
         cost: catalog?.cost ?? ZERO_COST,

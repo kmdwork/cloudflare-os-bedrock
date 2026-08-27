@@ -738,6 +738,9 @@ importers:
       '@gadgets/workshop-shared':
         specifier: workspace:*
         version: link:../workshop-shared
+      '@smithy/core':
+        specifier: 3.31.1
+        version: 3.31.1
       capnweb:
         specifier: ^0.8.0
         version: 0.8.0

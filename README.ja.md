@@ -14,7 +14,8 @@
 この派生版では、公式Cloudflare OSに対して以下を追加しています。
 
 - AI provider `aws-bedrock`
-- Cloudflare AI Gateway Unified API経由のBedrock推論
+- Cloudflare AI Gatewayのprovider-native Converse API経由のBedrock推論
+- Amazon Bedrock ConverseStreamによるテキストとツール呼び出しの逐次出力
 - Bedrockモデルを選択するUI
 - 画像対応BedrockモデルへのJPEG・PNG・WebP入力
 - Bedrockだけを有効にした環境でのquick model fallback
@@ -30,15 +31,15 @@ Bedrockへのリクエストは次の経路で送信されます。
 ```text
 Cloudflare OS
   └─ cf-aig-authorization
-      └─ Cloudflare AI Gateway Unified API
+      └─ Cloudflare AI Gatewayのprovider-native Bedrock経路
           └─ AI Gatewayに保存されたAWS認証情報で署名
               └─ Amazon Bedrock
 ```
 
-使用するエンドポイントは次の形式です。
+現在、ConverseStreamには東京リージョンのBedrock Runtime経路を使用します。
 
 ```text
-https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/completions
+https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/aws-bedrock/bedrock-runtime/ap-northeast-1/model/<MODEL_ID>/converse-stream
 ```
 
 モデルIDはAI Gatewayのprovider prefixを含む `aws-bedrock/...` 形式で送信します。現在、組み込み候補として次のモデルを登録しています。
@@ -47,7 +48,9 @@ https://gateway.ai.cloudflare.com/v1/<ACCOUNT_ID>/<GATEWAY_ID>/compat/chat/compl
 aws-bedrock/jp.anthropic.claude-sonnet-4-5-20250929-v1:0
 ```
 
-組み込みのClaude Sonnet 4.5には `input: ["text", "image"]` を定義しています。画像はOpenAI互換の `image_url` data URLとしてUnified API経由で送信します。画像対応はモデル単位です。`input` に `image` がないBedrockモデルは新しい画像を拒否し、既存会話に含まれる画像も、そのモデルへの再送時には省略テキストへ安全に変換します。
+組み込みのClaude Sonnet 4.5には `input: ["text", "image"]` を定義しています。画像はbase64化したbytesを含むprovider-native Converseのimage blockとして送信します。画像対応はモデル単位です。`input` に `image` がないBedrockモデルは新しい画像を拒否し、既存会話に含まれる画像も、そのモデルへの再送時には省略テキストへ安全に変換します。
+
+Amazon Bedrockから返される `application/vnd.amazon.eventstream` をWorkerで検証しながら逐次デコードし、応答全体をバッファせずにテキストとツール呼び出しの差分を表示します。非ストリーミングのConverse adapterも実装上のfallbackとして維持していますが、途中まで受信したstreamが失敗した場合の自動再試行は行いません。
 
 対応画像形式はJPEG・PNG・WebPです。ブラウザ側で長辺を最大1568pxに縮小し、サーバー側で1ファイル1 MiB、1メッセージ最大5ファイル、合計5 MiBに制限します。BedrockへのPDF添付は引き続き非対応です。
 
@@ -78,6 +81,9 @@ Bedrock関連の対象テスト:
 pnpm --dir packages/workshop-backend exec vitest run \
   __tests__/ai-gateway.test.ts \
   __tests__/ai-models.test.ts \
+  __tests__/aws-eventstream.test.ts \
+  __tests__/bedrock-converse.test.ts \
+  __tests__/bedrock-converse-stream.test.ts \
   __tests__/chat-attachment-validation.test.ts \
   __tests__/agent-attachments.test.ts
 ```

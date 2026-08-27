@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { EventStreamCodec } from "@smithy/core/event-streams";
 import { Type } from "@earendil-works/pi-ai";
 import type { AiChatAuthorInfo, AiModelConfig } from "@gadgets/workshop-shared/api";
 import { getModel, type ModelHandle } from "../src/ai-models.js";
@@ -53,6 +54,49 @@ function env(overrides: Partial<Cloudflare.Env> = {}): Cloudflare.Env {
 type CapturedRequest = { url: string; headers: Headers; body: string };
 
 const capturedRequests: CapturedRequest[] = [];
+
+const bedrockEncoder = new TextEncoder();
+const bedrockDecoder = new TextDecoder();
+const bedrockCodec = new EventStreamCodec(
+    input => bedrockDecoder.decode(
+        typeof input === "string" ? bedrockEncoder.encode(input) : input),
+    input => bedrockEncoder.encode(input));
+
+function bedrockEvent(eventType: string, payload: unknown): Uint8Array {
+  return bedrockCodec.encode({
+    headers: {
+      ":message-type": {type: "string", value: "event"},
+      ":event-type": {type: "string", value: eventType},
+      ":content-type": {type: "string", value: "application/json"},
+    },
+    body: bedrockEncoder.encode(JSON.stringify(payload)),
+  });
+}
+
+function successfulBedrockStream(): Response {
+  const frames = [
+    bedrockEvent("messageStart", {role: "assistant"}),
+    bedrockEvent("contentBlockDelta", {
+      contentBlockIndex: 0, delta: {text: "こんにちは！"},
+    }),
+    bedrockEvent("contentBlockStop", {contentBlockIndex: 0}),
+    bedrockEvent("messageStop", {stopReason: "end_turn"}),
+    bedrockEvent("metadata", {
+      usage: {inputTokens: 4, outputTokens: 3, totalTokens: 7},
+    }),
+  ];
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(frame);
+      controller.close();
+    },
+  }), {
+    headers: {
+      "content-type": "application/vnd.amazon.eventstream",
+      "cf-aig-log-id": "bedrock-log-123",
+    },
+  });
+}
 
 const fetchStub = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = new Request(input as RequestInfo, init);
@@ -110,33 +154,37 @@ describe("getModel AI Gateway routing", () => {
     });
   }, 15000);
 
-  it("routes Bedrock through the gateway Unified API", async () => {
+  it("routes Bedrock through the gateway provider-native Converse API", async () => {
     const handle = getModel(env({
       CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
     }), BEDROCK_CONFIG, INITIATOR, {
       metadata: { source: "chat", gadgetId: "gadget-bedrock", chatId: 10 },
     });
 
-    expect(handle.model.api).toBe("openai-completions");
-    expect(handle.model.provider).toBe("cloudflare-ai-gateway");
+    expect(handle.model.api).toBe("bedrock-converse-stream");
+    expect(handle.model.provider).toBe("amazon-bedrock");
     expect(handle.model.id).toBe(BEDROCK_CONFIG.model);
     expect(handle.model.baseUrl).toBe(
-        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/compat");
+        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/" +
+        "aws-bedrock/bedrock-runtime/ap-northeast-1");
     expect(handle.model.contextWindow).toBe(200000);
     expect(handle.model.maxTokens).toBe(64000);
     expect(handle.model.input).toEqual(["text", "image"]);
 
     const request = await captureRequest(handle);
     expect(request.url).toBe(
-        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/compat/" +
-        "chat/completions");
+        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/" +
+        "aws-bedrock/bedrock-runtime/ap-northeast-1/model/" +
+        "jp.anthropic.claude-sonnet-4-5-20250929-v1:0/converse-stream");
     expect(request.headers.get("cf-aig-authorization")).toBe("Bearer gateway-token");
     expect(request.headers.get("authorization")).toBeNull();
     expect(request.headers.get("x-api-key")).toBeNull();
 
     const body = JSON.parse(request.body);
-    expect(body.model).toBe(BEDROCK_CONFIG.model);
-    expect(body.stream).toBe(true);
+    expect(body.messages).toEqual([{
+      role: "user",
+      content: [{text: "hello"}],
+    }]);
     expect(JSON.parse(request.headers.get("cf-aig-metadata")!)).toEqual({
       user: "user-123",
       source: "chat",
@@ -145,7 +193,7 @@ describe("getModel AI Gateway routing", () => {
     });
   }, 15000);
 
-  it("serializes agent tools for Bedrock as OpenAI-compatible functions", async () => {
+  it("serializes agent tools as Bedrock toolConfig", async () => {
     const handle = getModel(env({
       CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
     }), BEDROCK_CONFIG, INITIATOR);
@@ -162,21 +210,20 @@ describe("getModel AI Gateway routing", () => {
     expect(message.stopReason).toBe("error");
 
     const body = JSON.parse(capturedRequests[0].body);
-    expect(body.tools).toEqual([{
-      type: "function",
-      function: {
+    expect(body.toolConfig).toEqual({tools: [{
+      toolSpec: {
         name: "find_customer",
         description: "Find a customer by ID",
-        parameters: {
+        inputSchema: {json: {
           type: "object",
           properties: { customerId: { type: "string" } },
           required: ["customerId"],
-        },
+        }},
       },
-    }]);
+    }]});
   }, 15000);
 
-  it("serializes Bedrock images as OpenAI-compatible data URLs alongside text and tools", async () => {
+  it("serializes Bedrock images as provider-native bytes alongside text and tools", async () => {
     const handle = getModel(env({
       CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
     }), BEDROCK_CONFIG, INITIATOR);
@@ -200,18 +247,18 @@ describe("getModel AI Gateway routing", () => {
     expect(message.stopReason).toBe("error");
 
     const body = JSON.parse(capturedRequests[0].body) as {
-      messages: {content: {type: string; text?: string; image_url?: {url: string}}[]}[];
-      tools: unknown[];
+      messages: {content: ({text: string} | {
+        image: {format: string; source: {bytes: string}};
+      })[]}[];
+      toolConfig: {tools: unknown[]};
     };
     expect(body.messages[0].content).toContainEqual({
-      type: "text",
       text: "Read this label.",
     });
     expect(body.messages[0].content).toContainEqual({
-      type: "image_url",
-      image_url: {url: "data:image/png;base64,iVBORw0KGgo="},
+      image: {format: "png", source: {bytes: "iVBORw0KGgo="}},
     });
-    expect(body.tools).toHaveLength(1);
+    expect(body.toolConfig.tools).toHaveLength(1);
   }, 15000);
 
   it("keeps a text-only Bedrock model descriptor text-only", () => {
@@ -220,6 +267,22 @@ describe("getModel AI Gateway routing", () => {
     }), {...BEDROCK_CONFIG, input: ["text"]}, INITIATOR);
 
     expect(handle.model.input).toEqual(["text"]);
+  });
+
+  it("maps a successful Bedrock response and records its AI Gateway log ID", async () => {
+    const handle = getModel(env({
+      CF_AI_GATEWAY_PROVIDERS: "aws-bedrock",
+    }), BEDROCK_CONFIG, INITIATOR);
+    const stream = handle.stream(handle.model, {
+      messages: [{role: "user", content: "hello", timestamp: 0}],
+    }, {
+      fetch: async () => successfulBedrockStream(),
+    });
+
+    const message = await stream.result();
+    expect(message.stopReason).toBe("stop");
+    expect(message.content).toEqual([{type: "text", text: "こんにちは！"}]);
+    expect(handle.lastResponse).toEqual({status: 200, aiGatewayLogId: "bedrock-log-123"});
   });
 
   it("routes Google through the gateway's google-ai-studio passthrough", () => {
